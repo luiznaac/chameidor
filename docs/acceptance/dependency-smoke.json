@@ -1,0 +1,71 @@
+{
+  "manifest_version": 2,
+  "runbook": "docs/runbooks/acceptance.md",
+  "start_url": "http://localhost:8101/",
+  "intents": [
+    {
+      "id": "health",
+      "surface": "HTTP",
+      "intent": "GET /health/internal answers 200 with is_healthy true",
+      "anchor": "/health/internal",
+      "expect": {
+        "status": 200
+      }
+    },
+    {
+      "id": "list-tasks",
+      "surface": "HTTP",
+      "intent": "GET /tasks answers 200 with a JSON task list",
+      "anchor": "/tasks",
+      "expect": {
+        "status": 200
+      }
+    },
+    {
+      "id": "create-task",
+      "surface": "HTTP",
+      "intent": "POST /tasks/one-time with the seeded acceptance bearer token registers a task (201)",
+      "anchor": "/tasks/one-time",
+      "expect": {
+        "status": 201
+      },
+      "action": {
+        "method": "POST",
+        "headers": {
+          "Authorization": "Bearer dev-acceptance-fixture-token",
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "host": "acceptance.local",
+          "endpoint": "/dependency-smoke"
+        }
+      }
+    },
+    {
+      "id": "dashboard-tiles",
+      "surface": "Browser",
+      "intent": "the dashboard renders its four task-status tiles",
+      "anchor": {
+        "by": "text",
+        "text": "Aguardando"
+      },
+      "expect": {
+        "visible": true
+      },
+      "visual": "the chameidor dashboard shows four status tiles labelled Aguardando, Na fila, Executando and Executada"
+    },
+    {
+      "id": "dashboard-health",
+      "surface": "Browser",
+      "intent": "the dashboard's Saúde panel is backed by the API health check",
+      "anchor": {
+        "by": "text",
+        "text": "mysql-connection"
+      },
+      "expect": {
+        "visible": true
+      },
+      "visual": "the dashboard's Saúde panel lists a mysql-connection row and a task-job row"
+    }
+  ]
+}

@@ -91,6 +91,7 @@ chameidor is the family's shared task scheduler: other apps register one-time an
 - [External systems registry](backend/docs/external-systems.md) — open it to register, rotate or deactivate a consumer token.
 - [Observability — logging & metrics](backend/docs/observability.md) — open it when a change emits or configures telemetry.
 - [Deploying the combined image](docs/runbooks/deploy.md) — open it to run the published image against a real database.
+- [Acceptance runbook — chameidor](docs/runbooks/acceptance.md) — open it to boot the combined image for self-served acceptance.
 
 ## Related projects
 
