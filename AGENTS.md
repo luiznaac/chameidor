@@ -40,6 +40,11 @@ Surfaces: **HTTP + Browser**.
 
 Run story: the combined Docker image serves the SPA and the API; the acceptance run boots it against a real MySQL and the dev fixture token. Boot and check commands: [`README.md`](README.md). App entry points: [`docs/code-map.md`](docs/code-map.md).
 
+Manifest: [`docs/acceptance/dependency-smoke.json`](docs/acceptance/dependency-smoke.json).
+Runbook: [`docs/runbooks/acceptance.md`](docs/runbooks/acceptance.md).
+
+Ports: the acceptance runbook and its manifest pin chameidor's assigned project block as literals — mysql `8102`, API `8100`, SPA `8101` — rather than runtime-allocated placeholder tokens. This repo pins them because the dependency-smoke manifest is port-stable and the combined image publishes exactly this block ([`.salgadinhos/ports.json`](.salgadinhos/ports.json)); moving a run to other ports means overriding `MYSQL_PORT` / `KTOR_PORT` / `WEB_HOST_PORT` and the manifest's `start_url` to match.
+
 ## Related repositories
 
 Same monorepo shape (backend + Vite SPA, combined image) as [shougong](https://github.com/luiznaac/shougong/blob/master/AGENTS.md). The backend shares its hexagonal architecture with [portfolio-2](https://github.com/luiznaac/portfolio-2/blob/master/AGENTS.md) and the [environments](https://github.com/luiznaac/environments/blob/master/AGENTS.md) kotlin scaffold.
