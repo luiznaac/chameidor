@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { TASK_STATUSES, TASK_STATUS_META, isExecutionSuccess } from "./taskStatus.ts";
+import { isExecutionSuccess, TASK_STATUS_META, TASK_STATUSES } from "./taskStatus.ts";
 
 describe("TASK_STATUS_META", () => {
   it("covers every status the backend can emit", () => {
