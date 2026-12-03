@@ -88,4 +88,7 @@ tasks.test {
     // rejects ("client version 1.32 is too old. Minimum supported API version is 1.40"). Pin a
     // version those daemons accept; it is also supported by every Docker the family runs against.
     systemProperty("api.version", "1.44")
+    // Kotest 6 removed classpath scanning for the project config; it is only picked up at the
+    // default FQN or the one named here.
+    systemProperty("kotest.framework.config.fqn", "dev.agner.chameidor.integrationTest.config.KotestConfig")
 }
