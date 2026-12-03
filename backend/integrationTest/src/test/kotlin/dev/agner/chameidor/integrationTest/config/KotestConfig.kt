@@ -5,7 +5,7 @@ import io.kotest.extensions.spring.SpringExtension
 
 object KotestConfig : AbstractProjectConfig() {
     override val extensions = listOf(
-        SpringExtension,
+        SpringExtension(),
         MysqlContainerExtension,
         ResetWiremock,
     )
