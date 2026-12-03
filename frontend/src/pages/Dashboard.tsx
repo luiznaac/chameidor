@@ -5,7 +5,7 @@ import { ExecutionsTable } from "../components/ExecutionsTable.tsx";
 import { HealthPanel } from "../components/HealthPanel.tsx";
 import { Panel } from "../components/Panel.tsx";
 import { UpcomingExecutions } from "../components/UpcomingExecutions.tsx";
-import { TASK_STATUSES, TASK_STATUS_META } from "../lib/taskStatus.ts";
+import { TASK_STATUS_META, TASK_STATUSES } from "../lib/taskStatus.ts";
 
 export function Dashboard() {
   const { data: tasks, isLoading, error } = useTasks();
