@@ -25,6 +25,10 @@ enum class ExecutionErrorClass(val value: String) {
     HTTP_4XX("http_4xx"),
     HTTP_5XX("http_5xx"),
     OTHER("other"),
+    ;
+
+    /** Only an HTTP failure carries a response status; a transport failure has none. */
+    val isHttpResponse: Boolean get() = this == HTTP_4XX || this == HTTP_5XX
 }
 
 /** The scheduler enqueue-failure classes. */
