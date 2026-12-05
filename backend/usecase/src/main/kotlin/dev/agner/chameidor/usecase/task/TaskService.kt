@@ -17,12 +17,13 @@ import kotlinx.datetime.LocalDateTime
 import org.springframework.beans.factory.DisposableBean
 import org.springframework.beans.factory.annotation.Value
 import org.springframework.stereotype.Service
+import java.sql.SQLException
 import java.time.Clock
-import kotlin.math.max
-import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
+import kotlin.time.DurationUnit
 import kotlin.time.ExperimentalTime
-import kotlin.time.measureTime
+import kotlin.time.measureTimedValue
 
 @OptIn(DelicateCoroutinesApi::class, ExperimentalTime::class)
 @Service
@@ -49,23 +50,16 @@ class TaskService(
     }
 
     suspend fun execute() {
+        logger.event(
+            SCHEDULER_STARTED,
+            ENQUEUE_PERIOD_SECONDS to enqueuePeriod,
+            level = EventLevel.INFO,
+        )
         delay(5.seconds)
 
         while (true) {
             val execDuration = enqueueOnce()
-
-            val waitFor = max(enqueuePeriod.seconds.inWholeMilliseconds - execDuration.inWholeMilliseconds, 0L).also {
-                if (it == 0L) {
-                    logger.event(
-                        ENQUEUE_SLOW,
-                        JOB_ID to schedulerJobId,
-                        ENQUEUE_PERIOD_SECONDS to enqueuePeriod,
-                        ENQUEUE_DURATION_MILLIS to execDuration.inWholeMilliseconds,
-                        level = EventLevel.WARN,
-                    )
-                }
-            }
-            delay(waitFor.milliseconds)
+            delay(waitAfter(execDuration))
         }
     }
 
@@ -77,36 +71,74 @@ class TaskService(
 
     suspend fun isRunning() = globalJob.isActive
 
-    internal suspend fun enqueueOnce(): kotlin.time.Duration = measureTime {
-        runCatching { enqueueTasks() }
-            .onFailure {
-                logger.event(
-                    ENQUEUE_FAILED,
-                    JOB_ID to schedulerJobId,
-                    TelemetryAttributes.ERROR_TYPE to it::class.java.simpleName,
-                    level = EventLevel.ERROR,
-                    throwable = it,
-                )
-            }
+    // The between-cycle wait, computed from the cycle's own work; a cycle that overran the
+    // period waits nothing and logs the slow scheduler cycle.
+    internal fun waitAfter(execDuration: Duration): Duration {
+        val wait = (enqueuePeriod.seconds - execDuration).coerceAtLeast(Duration.ZERO)
+        if (wait == Duration.ZERO) {
+            logger.event(
+                ENQUEUE_SLOW,
+                JOB_ID to schedulerJobId,
+                ENQUEUE_PERIOD_SECONDS to enqueuePeriod,
+                level = EventLevel.WARN,
+            )
+        }
+        return wait
+    }
+
+    internal suspend fun enqueueOnce(): Duration {
+        val timed = measureTimedValue {
+            runCatching { enqueueTasks() }
+        }
+        taskTelemetry.recordEnqueueDuration(timed.duration.toDouble(DurationUnit.SECONDS))
+
+        val failure = timed.value.exceptionOrNull()
+        if (failure != null) {
+            val errorClass = enqueueErrorClass(failure)
+            taskTelemetry.recordEnqueueFailure(errorClass)
+            logger.event(
+                ENQUEUE_FAILED,
+                JOB_ID to schedulerJobId,
+                TelemetryAttributes.ERROR_TYPE to errorClass.value,
+                level = EventLevel.ERROR,
+                throwable = failure,
+            )
+        }
+        return timed.duration
     }
 
     internal suspend fun enqueueTasks() {
         val now = LocalDateTime.now(clock)
 
-        repository.findExecutableTasks(now)
-            .onEach {
-                repository.updateStatus(it.id, QUEUED)
-                val jobId = RequestContext.newId()
-                GlobalScope.launch {
-                    taskExecutor.execute(it, jobId)
-                }
+        val due = repository.findExecutableTasks(now)
+        taskTelemetry.recordEnqueueBatch(due.size.toLong())
+        for (task in due) {
+            repository.updateStatus(task.id, QUEUED)
+            val jobId = RequestContext.newId()
+            GlobalScope.launch {
+                taskExecutor.execute(task, jobId)
             }
+        }
+    }
+
+    private fun enqueueErrorClass(error: Throwable): EnqueueErrorClass =
+        if (hasSqlExceptionInCauseChain(error)) EnqueueErrorClass.DB else EnqueueErrorClass.OTHER
+
+    private fun hasSqlExceptionInCauseChain(error: Throwable): Boolean {
+        val seen = mutableSetOf<Throwable>()
+        var current: Throwable? = error
+        var found = false
+        while (!found && current != null && seen.add(current)) {
+            found = current is SQLException
+            current = current.cause
+        }
+        return found
     }
 
     companion object {
+        private const val SCHEDULER_STARTED = "tasks.scheduler.started"
         private const val ENQUEUE_FAILED = "tasks.enqueue.failed"
         private const val ENQUEUE_SLOW = "tasks.enqueue.slow"
         private const val ENQUEUE_PERIOD_SECONDS = "enqueue.period.seconds"
-        private const val ENQUEUE_DURATION_MILLIS = "enqueue.duration.ms"
     }
 }
