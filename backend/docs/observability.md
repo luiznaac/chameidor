@@ -228,10 +228,10 @@ Name `<domain>.<event>` — lowercase, dot-separated, past tense (`orders.create
 ### Task pipeline
 
 The task-domain instruments, declared through `TaskTelemetry` (usecase) and read from
-`MetricCatalog`. All seven are created once from the shared meter. `tasks.registered` and the
-three scheduler (`tasks.enqueue.*`) instruments are recorded today; the execution-duration,
-execution-failures and schedule-skew instruments are created but not yet wired, and their
-recording lands with the execution telemetry follow-ups (they have no §7 row until then).
+`MetricCatalog`. All seven are created once from the shared meter. `tasks.registered`, the
+three scheduler (`tasks.enqueue.*`) instruments, `tasks.execution.duration` and
+`tasks.schedule.skew` are recorded today; `tasks.execution.failures` is created but not yet
+wired, and its recording lands with the execution-failure classification follow-up.
 
 | OTel name | Instrument | Unit | Attribute allowlist | Cardinality limit |
 |---|---|---|---|---|
@@ -275,6 +275,17 @@ one ERROR `tasks.enqueue.failed` carrying the scheduler `job.id`, the `db`/`othe
 (never the exception class name) and the exception semconv. A cycle that overruns the period
 emits one WARN `tasks.enqueue.slow` carrying the scheduler `job.id` and `enqueue.period.seconds`
 and **no duration** — `tasks.enqueue.duration` owns that amount.
+
+Execution (`TaskExecutor.execute`) — the scheduler hands the executor an `ExecutableTask` pairing
+each due task with its scheduled time, which the persistence adapter maps from the row's
+next-execution time; the domain `Task` gains no scheduling field. `tasks.schedule.skew` records
+execution start minus that scheduled time once per execution, before the status update and
+independent of outcome, and clamps a negative observation (a backward clock jump) to 0 — `periodic`
+reads cron drift, `one_time` reads the registration-to-start wait. `tasks.execution.duration`
+records the outbound callback window only (`measureTimedValue` around `callClient.makeCall`), once
+per execution for both outcomes and **before** the execution row is written so a failed row write
+cannot suppress or relabel it, carrying `task.type`, `external.system` and `task.outcome` and no
+`error.type`.
 
 ### Auth alias
 
@@ -376,6 +387,8 @@ One row per contract clause. A clause without a row, or a row whose test is miss
 | `tasks.enqueue.duration` records once per cycle on success and failure, over the cycle's work and not the wait | `TaskServiceTest` | — | fast |
 | `tasks.enqueue.batch` records the due-task count once per cycle, including 0, as soon as the query returns | `TaskServiceTest` | — | fast |
 | `tasks.enqueue.failures` increments once per failed cycle, `error.type` = `db` on a SQL cause else `other` | `TaskServiceTest` | — | fast |
+| `tasks.execution.duration` records once per execution for both outcomes, over the callback window and before the execution row, with `task.outcome` and no `error.type` | `TaskExecutorTest` | — | fast |
+| `tasks.schedule.skew` records once per execution from the scheduled time for periodic and one-time tasks (and on the failure path), clamped at 0 | `TaskExecutorTest` | — | fast |
 | `tasks.enqueue.failed` ERROR carries the `db`/`other` `error.type` (not the exception class) and the scheduler `job.id` | `TaskServiceTest` | — | fast |
 | `tasks.enqueue.slow` WARN carries the scheduler `job.id` and `enqueue.period.seconds` and no duration | `TaskServiceTest` | — | fast |
 | `auth.alias.used` WARN carries `external.system`, no credential or interpolated prose message | `AuthorizationServiceTest` | — | fast |

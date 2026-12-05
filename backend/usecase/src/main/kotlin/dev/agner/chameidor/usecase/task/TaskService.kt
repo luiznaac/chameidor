@@ -112,11 +112,11 @@ class TaskService(
 
         val due = repository.findExecutableTasks(now)
         taskTelemetry.recordEnqueueBatch(due.size.toLong())
-        for (task in due) {
-            repository.updateStatus(task.id, QUEUED)
+        for (executable in due) {
+            repository.updateStatus(executable.task.id, QUEUED)
             val jobId = RequestContext.newId()
             GlobalScope.launch {
-                taskExecutor.execute(task, jobId)
+                taskExecutor.execute(executable, jobId)
             }
         }
     }

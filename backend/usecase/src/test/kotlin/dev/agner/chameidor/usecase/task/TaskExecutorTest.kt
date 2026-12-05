@@ -5,6 +5,8 @@ import ch.qos.logback.classic.Logger
 import ch.qos.logback.classic.LoggerContext
 import ch.qos.logback.classic.spi.ILoggingEvent
 import ch.qos.logback.core.read.ListAppender
+import dev.agner.chameidor.usecase.commons.MetricCatalog
+import dev.agner.chameidor.usecase.commons.TelemetryAttributes
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.nulls.shouldNotBeNull
@@ -12,15 +14,31 @@ import io.kotest.matchers.shouldBe
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.mockk
+import io.opentelemetry.api.common.AttributeKey
+import io.opentelemetry.sdk.OpenTelemetrySdk
+import io.opentelemetry.sdk.metrics.Aggregation
+import io.opentelemetry.sdk.metrics.ExplicitBucketHistogramOptions
+import io.opentelemetry.sdk.metrics.InstrumentSelector
+import io.opentelemetry.sdk.metrics.SdkMeterProvider
+import io.opentelemetry.sdk.metrics.View
+import io.opentelemetry.sdk.metrics.data.MetricData
+import io.opentelemetry.sdk.testing.exporter.InMemoryMetricReader
 import kotlinx.coroutines.test.runTest
+import kotlinx.datetime.LocalDateTime
 import org.slf4j.LoggerFactory
+import org.springframework.scheduling.support.CronExpression
 import java.time.Clock
 import java.time.Instant
 import java.time.ZoneOffset
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.ExperimentalTime
+import kotlin.time.TestTimeSource
+import kotlin.time.TimeSource
 
 private const val JOB_ID = "job-12345678"
 private const val TASK_ID = 7
 
+@OptIn(ExperimentalTime::class)
 class TaskExecutorTest : StringSpec({
 
     lateinit var logger: Logger
@@ -43,10 +61,10 @@ class TaskExecutorTest : StringSpec({
         val callClient = mockk<CallClient> {
             coEvery { makeCall(any()) } throws IllegalStateException("boom")
         }
-        val executor = TaskExecutor(clock(), callClient, mockk(relaxed = true), mockk(relaxed = true))
+        val executor = taskExecutor(callClient)
 
         runTest {
-            executor.execute(task(), JOB_ID)
+            executor.execute(executableTask(), JOB_ID)
         }
 
         val event = events.list.single()
@@ -64,23 +82,210 @@ class TaskExecutorTest : StringSpec({
             coEvery { makeCall(any()) } returns "ok"
         }
         val executionRepository = mockk<ITaskExecutionRepository>(relaxed = true)
-        val executor = TaskExecutor(clock(), callClient, mockk(relaxed = true), executionRepository)
+        val executor = taskExecutor(callClient, executionRepository)
 
         runTest {
-            executor.execute(task(), JOB_ID)
+            executor.execute(executableTask(), JOB_ID)
         }
 
         events.list.shouldBeEmpty()
         coVerify { executionRepository.save(TASK_ID, any(), any()) }
     }
+
+    "a successful execution records its callback duration under the success outcome" {
+        val time = TestTimeSource()
+        val callClient = mockk<CallClient> {
+            coEvery { makeCall(any()) } coAnswers {
+                time += 25.milliseconds
+                "ok"
+            }
+        }
+        val (reader, telemetry) = telemetry()
+        val executor = taskExecutor(callClient, telemetry = telemetry, timeSource = time)
+
+        runTest {
+            executor.execute(executableTask(), JOB_ID)
+        }
+
+        val point = metric(reader, MetricCatalog.TASKS_EXECUTION_DURATION).histogramData.points.single()
+        point.count shouldBe 1
+        point.sum shouldBe 0.025
+        point.boundaries shouldBe MetricCatalog.TASK_EXECUTION_DURATION_BUCKETS
+        point.attributes.get(AttributeKey.stringKey(TelemetryAttributes.TASK_OUTCOME)) shouldBe "success"
+        point.attributes.get(AttributeKey.stringKey(TelemetryAttributes.TASK_TYPE)) shouldBe "one_time"
+        point.attributes.get(AttributeKey.stringKey(TelemetryAttributes.EXTERNAL_SYSTEM)) shouldBe "valoab"
+        point.attributes.get(AttributeKey.stringKey(TelemetryAttributes.ERROR_TYPE)) shouldBe null
+    }
+
+    "a failed execution records its callback duration under the failure outcome" {
+        val time = TestTimeSource()
+        val callClient = mockk<CallClient> {
+            coEvery { makeCall(any()) } coAnswers {
+                time += 40.milliseconds
+                throw IllegalStateException("boom")
+            }
+        }
+        val (reader, telemetry) = telemetry()
+        val executor = taskExecutor(callClient, telemetry = telemetry, timeSource = time)
+
+        runTest {
+            executor.execute(executableTask(), JOB_ID)
+        }
+
+        val point = metric(reader, MetricCatalog.TASKS_EXECUTION_DURATION).histogramData.points.single()
+        point.count shouldBe 1
+        point.sum shouldBe 0.04
+        point.boundaries shouldBe MetricCatalog.TASK_EXECUTION_DURATION_BUCKETS
+        point.attributes.get(AttributeKey.stringKey(TelemetryAttributes.TASK_OUTCOME)) shouldBe "failure"
+        point.attributes.get(AttributeKey.stringKey(TelemetryAttributes.ERROR_TYPE)) shouldBe null
+    }
+
+    "the duration is recorded before the execution row is written" {
+        val time = TestTimeSource()
+        val callClient = mockk<CallClient> {
+            coEvery { makeCall(any()) } coAnswers {
+                time += 25.milliseconds
+                "ok"
+            }
+        }
+        val (reader, telemetry) = telemetry()
+        val executionRepository = mockk<ITaskExecutionRepository>(relaxed = true) {
+            coEvery { save(any(), any(), any()) } coAnswers {
+                metric(reader, MetricCatalog.TASKS_EXECUTION_DURATION).histogramData.points.single().count shouldBe 1
+            }
+        }
+        val executor = taskExecutor(callClient, executionRepository, telemetry, time)
+
+        runTest {
+            executor.execute(executableTask(), JOB_ID)
+        }
+    }
+
+    "a periodic execution records schedule skew from its scheduled time" {
+        val scheduledAt = LocalDateTime.parse("2025-12-31T23:59:30")
+        val (reader, telemetry) = telemetry()
+        val executor =
+            taskExecutor(mockk<CallClient> { coEvery { makeCall(any()) } returns "ok" }, telemetry = telemetry)
+
+        runTest {
+            executor.execute(executableTask(periodicTask(), scheduledAt), JOB_ID)
+        }
+
+        val point = metric(reader, MetricCatalog.TASKS_SCHEDULE_SKEW).histogramData.points.single()
+        point.count shouldBe 1
+        point.sum shouldBe 30.0
+        point.attributes.get(AttributeKey.stringKey(TelemetryAttributes.TASK_TYPE)) shouldBe "periodic"
+    }
+
+    "a one-time execution records its registration-to-start skew" {
+        val scheduledAt = LocalDateTime.parse("2025-12-31T23:59:55")
+        val (reader, telemetry) = telemetry()
+        val executor =
+            taskExecutor(mockk<CallClient> { coEvery { makeCall(any()) } returns "ok" }, telemetry = telemetry)
+
+        runTest {
+            executor.execute(executableTask(oneTimeTask(), scheduledAt), JOB_ID)
+        }
+
+        val point = metric(reader, MetricCatalog.TASKS_SCHEDULE_SKEW).histogramData.points.single()
+        point.count shouldBe 1
+        point.sum shouldBe 5.0
+        point.attributes.get(AttributeKey.stringKey(TelemetryAttributes.TASK_TYPE)) shouldBe "one_time"
+    }
+
+    "a negative schedule skew is clamped to zero" {
+        val scheduledAt = LocalDateTime.parse("2026-01-01T00:00:10")
+        val (reader, telemetry) = telemetry()
+        val executor =
+            taskExecutor(mockk<CallClient> { coEvery { makeCall(any()) } returns "ok" }, telemetry = telemetry)
+
+        runTest {
+            executor.execute(executableTask(oneTimeTask(), scheduledAt), JOB_ID)
+        }
+
+        val point = metric(reader, MetricCatalog.TASKS_SCHEDULE_SKEW).histogramData.points.single()
+        point.count shouldBe 1
+        point.sum shouldBe 0.0
+    }
+
+    "schedule skew is recorded even when the callback fails" {
+        val scheduledAt = LocalDateTime.parse("2025-12-31T23:59:30")
+        val callClient = mockk<CallClient> {
+            coEvery { makeCall(any()) } throws IllegalStateException("boom")
+        }
+        val (reader, telemetry) = telemetry()
+        val executor = taskExecutor(callClient, telemetry = telemetry)
+
+        runTest {
+            executor.execute(executableTask(periodicTask(), scheduledAt), JOB_ID)
+        }
+
+        val point = metric(reader, MetricCatalog.TASKS_SCHEDULE_SKEW).histogramData.points.single()
+        point.count shouldBe 1
+        point.sum shouldBe 30.0
+    }
 })
 
 private fun clock(): Clock = Clock.fixed(Instant.parse("2026-01-01T00:00:00Z"), ZoneOffset.UTC)
 
-private fun task() = Task.OneTimeTask(
+private fun oneTimeTask() = Task.OneTimeTask(
     id = TASK_ID,
     host = "http://host",
     endpoint = "/callback",
     data = null,
-    createdBy = "sys",
+    createdBy = "valoab",
 )
+
+private fun periodicTask() = Task.PeriodicTask(
+    id = TASK_ID,
+    host = "http://host",
+    endpoint = "/callback",
+    data = null,
+    createdBy = "valoab",
+    cron = CronExpression.parse("0 0 * * * *"),
+)
+
+private fun executableTask(
+    task: Task = oneTimeTask(),
+    scheduledAt: LocalDateTime = LocalDateTime.parse("2026-01-01T00:00:00"),
+) = ExecutableTask(task, scheduledAt)
+
+private fun taskExecutor(
+    callClient: CallClient,
+    executionRepository: ITaskExecutionRepository = mockk(relaxed = true),
+    telemetry: TaskTelemetry = telemetry().second,
+    timeSource: TimeSource = TimeSource.Monotonic,
+) = TaskExecutor(clock(), callClient, mockk(relaxed = true), executionRepository, telemetry, timeSource)
+
+private fun telemetry(): Pair<InMemoryMetricReader, TaskTelemetry> {
+    val reader = InMemoryMetricReader.create()
+    val sdk = OpenTelemetrySdk.builder()
+        .setMeterProvider(
+            SdkMeterProvider.builder()
+                .registerMetricReader(reader)
+                .registerView(
+                    selector(MetricCatalog.TASKS_EXECUTION_DURATION),
+                    buckets(MetricCatalog.TASK_EXECUTION_DURATION_BUCKETS),
+                )
+                .registerView(
+                    selector(MetricCatalog.TASKS_SCHEDULE_SKEW),
+                    buckets(MetricCatalog.TASK_SCHEDULE_SKEW_BUCKETS),
+                )
+                .build(),
+        )
+        .build()
+    return reader to TaskTelemetry(sdk.meterBuilder("test-service").build())
+}
+
+private fun selector(name: String) = InstrumentSelector.builder().setName(name).build()
+
+private fun buckets(boundaries: List<Double>) = View.builder()
+    .setAggregation(
+        Aggregation.explicitBucketHistogram(
+            ExplicitBucketHistogramOptions.builder().setBucketBoundaries(boundaries).build(),
+        ),
+    )
+    .build()
+
+private fun metric(reader: InMemoryMetricReader, name: String): MetricData = reader.collectAllMetrics()
+    .single { it.name == name }
