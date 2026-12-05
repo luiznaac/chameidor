@@ -12,7 +12,7 @@ Authorization: Bearer <token>
 - chameidor stores only the token's SHA-256 hex digest in the `external_systems` table and looks it up on every request, so **rotation and deactivation are plain `UPDATE`s — no redeploy**.
 - The system name resolved from the token becomes the task's `created_by`.
 - Scope is all-or-nothing today. The single `AuthorizationService.authorize(caller, target, credential)` seam in `usecase/auth/` is where a future centralized authz provider plugs in without changing the wire.
-- The legacy `X-External-System` header is a **deprecated alias**: without a token it authenticates by name alone — the use is logged at WARNING — until every caller has migrated to Bearer. Alongside a token it must match the token's system. New consumers never use the alias; see [Removing the alias](#removing-the-alias).
+- The legacy `X-External-System` header is a **deprecated alias**: without a token it authenticates by name alone — the use is logged at WARNING as the structured `auth.alias.used` event carrying the system name — until every caller has migrated to Bearer. Alongside a token it must match the token's system. New consumers never use the alias; see [Removing the alias](#removing-the-alias).
 
 Errors are minimal and JSON:
 
