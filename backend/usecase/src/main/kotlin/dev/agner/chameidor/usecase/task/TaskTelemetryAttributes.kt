@@ -9,4 +9,5 @@ object TaskTelemetryAttributes {
 
     const val JOB_ID = "job.id"
     const val TASK_ID = "task.id"
+    const val CRON = "cron"
 }

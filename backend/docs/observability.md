@@ -225,10 +225,47 @@ Pool series exist only where a pool exists. This lane has none, so no `db.client
 
 Name `<domain>.<event>` — lowercase, dot-separated, past tense (`orders.created`, `contracts.synced`); dimensions are attributes, never name interpolation. Counter, unit `{event}` → Prometheus `<domain>_<event>_total`. Counters first; a histogram needs an explicit unit, explicit buckets and a documented rationale. Attributes: bounded dimensions only, ≤ 5 per metric, listed in this file's catalog table when added. One metric per business event — never per function call, never derived from logs. Declared through the OTel `Meter` API at the usecase layer (mirroring SLF4J) with a single custom meter scope: scope name = `service.name`, scope version = app version. The composition root injects the meter, so tests get the API's no-op meter.
 
+### Task pipeline
+
+The task-domain instruments, declared through `TaskTelemetry` (usecase) and read from
+`MetricCatalog`. All seven are created once from the shared meter; only `tasks.registered` is
+recorded today — the other six are created but not yet wired, and their recording lands with
+the scheduler/execution telemetry follow-ups (they have no §7 row until then).
+
+| OTel name | Instrument | Unit | Attribute allowlist | Cardinality limit |
+|---|---|---|---|---|
+| `tasks.registered` | Counter | `{event}` | `task.type`, `external.system` | 32 |
+| `tasks.execution.duration` | Histogram | `s` | `task.type`, `external.system`, `task.outcome` | 32 |
+| `tasks.execution.failures` | Counter | `{event}` | `task.type`, `external.system`, `error.type` | 128 |
+| `tasks.enqueue.duration` | Histogram | `s` | none | unset |
+| `tasks.enqueue.batch` | Histogram | `{task}` | none | unset |
+| `tasks.enqueue.failures` | Counter | `{event}` | `error.type` (`db` / `other`) | 16 |
+| `tasks.schedule.skew` | Histogram | `s` | `task.type` | 16 |
+
+Explicit buckets:
+
+- `tasks.execution.duration`: `[0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60, 120, 300, 600]` — the 600 s top boundary is the callback timeout.
+- `tasks.enqueue.duration`: `[0.001, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60]` — 10 s is the default `enqueue.period`, the saturation boundary.
+- `tasks.enqueue.batch`: `[0, 1, 2, 5, 10, 25, 50, 100, 250, 500, 1000]` — the 0 boundary makes idle cycles visible.
+- `tasks.schedule.skew`: `[0.1, 0.5, 1, 2, 5, 10, 30, 60, 120, 300, 600, 1800, 3600, 7200, 86400]` — crosses 1 min / 1 h / 1 day so an outage is legible.
+
+Bounded attribute values: `task.type` ∈ {`one_time`, `periodic`}; `task.outcome` ∈ {`success`,
+`failure`}; `error.type` on execution ∈ {`connect_refused`, `connection`, `dns`, `timeout`,
+`tls`, `http_4xx`, `http_5xx`, `other`}; `error.type` on enqueue ∈ {`db`, `other`};
+`external.system` is a registered system name, bounded by the auth registry — a value enters
+only through a registry registration. Ids, HTTP status, cron and free text never become metric
+attributes.
+
+`tasks.registered` — increment in `TaskService.register` **after** `repository.createTask`
+returns, carrying `task.type` and `external.system`; a thrown registration records nothing. It
+also emits exactly one INFO `tasks.registered` log carrying `task.id`, `task.type`,
+`external.system` and `cron` (periodic only; absent for a one-time task). No `tasks.executed`
+counter exists — execution rate derives from the `tasks.execution.duration` `_count`.
+
 ### Cardinality rules (hard)
 
 - Never a metric attribute: `request.id`, `job.id`, user/session/order ids, raw URL paths, query strings, full URLs, user-agent strings, client IPs, emails, free-text error messages, timestamps. `request.id` is a **log** attribute only.
-- `error.type` on a metric = the HTTP status code string or a bounded domain code (`resource_not_found`, `invalid_argument`, `domain_error`) — never an exception message or an unbounded class set.
+- `error.type` on a metric = the HTTP status code string, a bounded domain code (`resource_not_found`, `invalid_argument`, `domain_error`), or the task pipeline's bounded taxonomy (the 8 execution classes / `db`|`other` enqueue classes in §5) — never an exception message or an unbounded class set.
 - Per-metric attribute count ≤ 5; each attribute's value set bounded and documented.
 - Series budget: **≤ 1,000 active series per service** at baseline (HTTP ≈ routes × methods × status codes, runtime ≈ 30, pool ≈ 6, health ≈ 4). A new metric or attribute adding > 100 series needs an explicit note; exceeding the budget is fixed by dropping attributes, never by renaming the metric.
 - Enforce the attribute allowlist with SDK metric views (`attribute_keys` in Java views) where the SDK supports it, and document any delta it cannot enforce.
@@ -243,11 +280,12 @@ OTLP/HTTP, **cumulative** temporality, 60 s periodic reader, explicit-bucket his
 
 | Piece | Module | File |
 |---|---|---|
-| Metric names/units/buckets and semconv attribute keys, shared by wiring and tests | `usecase` | `commons/MetricCatalog.kt`, `commons/TelemetryAttributes.kt` (new) |
+| Metric names/units/buckets and semconv attribute keys — including the task catalog's names, buckets, bounded values and allowlists — shared by wiring and tests | `usecase` | `commons/MetricCatalog.kt`, `commons/TelemetryAttributes.kt` (new) |
+| Task-domain instruments + the `tasks.registered` audit line | `usecase` | `task/TaskTelemetry.kt`, `task/TaskTelemetryAttributes.kt` (new); `TaskService.register` is the registration call site |
 | Request-id carrier (`AbstractCoroutineContextElement` + key) | `usecase` | `commons/RequestContext.kt` (new) |
 | Structured log call (`event(name, vararg attrs, throwable?)`, MDC-scoped) | `usecase` | `commons/TelemetryLogging.kt` (new) |
 | Health instruments + transition logs | `usecase` | `health/HealthTelemetry.kt` (new) |
-| SDK build/shutdown, resource, exporters, views, appender install, JSON providers, redaction filter | `application` | `application/telemetry/{Telemetry,TelemetryConfig,TelemetryResource,TelemetryViews,RedactingMdcFilter,TelemetryJsonProviders}.kt` (new) |
+| SDK build/shutdown, resource, exporters, views (HTTP + task attribute allowlists and task per-view cardinality limits), appender install, JSON providers, redaction filter | `application` | `application/telemetry/{Telemetry,TelemetryConfig,TelemetryResource,TelemetryViews,RedactingMdcFilter,TelemetryJsonProviders}.kt` (new) |
 | Logback config (OTel appender + prod JSON / dev console) | `application` resources | `logback-spring.xml` (new; replaces `logback.xml`) |
 | Build version resource | `application` build | `build.gradle.kts` `WriteProperties` → `build-info.properties` |
 | Request-id plugin, `KtorServerTelemetry`, explicit `http.server.active_requests`, boundary 4xx/5xx records | `http-api` | `configuration/RequestTelemetry.kt` (new); `configuration/DomainExceptionHandling.kt` (edit) |
@@ -309,6 +347,10 @@ One row per contract clause. A clause without a row, or a row whose test is miss
 | `http.server.active_requests` returns to 0; unmatched 404 has no `http.route` and creates no new series | `RequestTelemetryTest` | `test_telemetry_http.py` | fast |
 | runtime subset present; `system.*` excluded; pool series only where a pool exists | `TelemetryConfigTest` | `test_telemetry.py` | fast |
 | `health.check.status` per component + one failure increment; transition logs only | `HealthTelemetryTest` | `test_health_telemetry.py` | fast |
+| seven `tasks.*` instruments with catalog names/units/buckets; bounded task attribute values; per-instrument allowlists and cardinality limits | `MetricCatalogTest`, `TelemetryConfigTest` | — | fast |
+| `tasks.registered` increments after `createTask` with `task.type`/`external.system`; a thrown registration records nothing | `TaskServiceTest` | — | fast |
+| `tasks.registered` INFO carries `task.id`/`task.type`/`external.system` and `cron` for periodic only | `TaskServiceTest` | — | fast |
+| task views drop a non-allowlisted attribute; an overflowing value set folds into `otel.metric.overflow` | `TelemetryConfigTest` | — | fast |
 | DB-backed evidence (both health components, `db.client.connection.*`) | — | `tests/integration/test_telemetry_db.py` | `poe test` (Docker; evidence, not the gate) |
 
 ### Runbook — `## Verifying telemetry locally`
