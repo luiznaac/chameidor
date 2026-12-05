@@ -1,6 +1,7 @@
 package dev.agner.chameidor.application.telemetry
 
 import dev.agner.chameidor.usecase.health.HealthTelemetry
+import dev.agner.chameidor.usecase.task.TaskTelemetry
 import io.opentelemetry.api.OpenTelemetry
 import io.opentelemetry.api.metrics.Meter
 import io.opentelemetry.instrumentation.logback.appender.v1_0.OpenTelemetryAppender
@@ -43,6 +44,9 @@ class TelemetryConfig(
 
     @Bean
     fun healthTelemetry(meter: Meter): HealthTelemetry = HealthTelemetry(meter)
+
+    @Bean
+    fun taskTelemetry(meter: Meter): TaskTelemetry = TaskTelemetry(meter)
 
     override fun destroy() {
         runtime.shutdown()

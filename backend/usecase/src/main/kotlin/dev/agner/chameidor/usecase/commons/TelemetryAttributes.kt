@@ -22,6 +22,10 @@ object TelemetryAttributes {
 
     const val HEALTH_COMPONENT = "health.component"
 
+    const val TASK_TYPE = "task.type"
+    const val TASK_OUTCOME = "task.outcome"
+    const val EXTERNAL_SYSTEM = "external.system"
+
     const val RESOURCE_NOT_FOUND = "resource_not_found"
     const val INVALID_ARGUMENT = "invalid_argument"
     const val DOMAIN_ERROR = "domain_error"

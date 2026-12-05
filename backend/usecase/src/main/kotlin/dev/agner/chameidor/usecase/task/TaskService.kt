@@ -30,6 +30,7 @@ class TaskService(
     private val clock: Clock,
     private val repository: ITaskRepository,
     private val taskExecutor: TaskExecutor,
+    private val taskTelemetry: TaskTelemetry,
     @param:Value("\${enqueue.period}") private val enqueuePeriod: Long,
 ) : DisposableBean {
 
@@ -68,8 +69,11 @@ class TaskService(
         }
     }
 
-    suspend fun register(creation: TaskCreation, externalSystem: String) =
-        repository.createTask(creation, externalSystem)
+    suspend fun register(creation: TaskCreation, externalSystem: String): Task {
+        val task = repository.createTask(creation, externalSystem)
+        taskTelemetry.recordRegistration(task, externalSystem)
+        return task
+    }
 
     suspend fun isRunning() = globalJob.isActive
 

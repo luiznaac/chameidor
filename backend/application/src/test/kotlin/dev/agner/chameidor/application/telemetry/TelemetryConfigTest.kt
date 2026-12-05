@@ -369,6 +369,85 @@ class TelemetryConfigTest : StringSpec({
         sdk.shutdown()
     }
 
+    "the task views drop an attribute outside the instrument's allowlist" {
+        val reader = InMemoryMetricReader.create()
+        val sdk = taskSdk(reader)
+        sdk.getMeter("test-service")
+            .counterBuilder(MetricCatalog.TASKS_REGISTERED)
+            .setUnit(MetricCatalog.EVENTS)
+            .build()
+            .add(
+                1,
+                Attributes.of(
+                    AttributeKey.stringKey(TelemetryAttributes.TASK_TYPE),
+                    "periodic",
+                    AttributeKey.stringKey(TelemetryAttributes.EXTERNAL_SYSTEM),
+                    "valoab",
+                    AttributeKey.stringKey("cron"),
+                    "0 0 * * * *",
+                ),
+            )
+
+        val point = reader.collectAllMetrics()
+            .single { it.name == MetricCatalog.TASKS_REGISTERED }
+            .longSumData.points.single()
+
+        point.attributes.get(AttributeKey.stringKey(TelemetryAttributes.TASK_TYPE)) shouldBe "periodic"
+        point.attributes.get(AttributeKey.stringKey(TelemetryAttributes.EXTERNAL_SYSTEM)) shouldBe "valoab"
+        point.attributes.get(AttributeKey.stringKey("cron")) shouldBe null
+        sdk.shutdown()
+    }
+
+    "the task views fold an overflowing value set into the overflow marker" {
+        val reader = InMemoryMetricReader.create()
+        val sdk = taskSdk(reader)
+        val counter = sdk.getMeter("test-service").counterBuilder(MetricCatalog.TASKS_REGISTERED).build()
+        for (i in 0..MetricCatalog.TASK_REGISTERED_CARDINALITY_LIMIT) {
+            counter.add(
+                1,
+                Attributes.of(
+                    AttributeKey.stringKey(TelemetryAttributes.TASK_TYPE),
+                    "periodic",
+                    AttributeKey.stringKey(TelemetryAttributes.EXTERNAL_SYSTEM),
+                    "system-$i",
+                ),
+            )
+        }
+
+        val points = reader.collectAllMetrics()
+            .single { it.name == MetricCatalog.TASKS_REGISTERED }
+            .longSumData.points
+        val overflow = AttributeKey.booleanKey("otel.metric.overflow")
+
+        points.any { it.attributes.get(overflow) == true } shouldBe true
+        points.size shouldBe MetricCatalog.TASK_REGISTERED_CARDINALITY_LIMIT
+        points.count { it.attributes.get(overflow) == null } shouldBe
+            MetricCatalog.TASK_REGISTERED_CARDINALITY_LIMIT - 1
+        sdk.shutdown()
+    }
+
+    "the task histogram views carry the catalog buckets" {
+        val reader = InMemoryMetricReader.create()
+        val sdk = taskSdk(reader)
+        val meter = sdk.getMeter("test-service")
+        meter.histogramBuilder(MetricCatalog.TASKS_EXECUTION_DURATION).build().record(0.2)
+        meter.histogramBuilder(MetricCatalog.TASKS_ENQUEUE_DURATION).build().record(0.2)
+        meter.histogramBuilder(MetricCatalog.TASKS_ENQUEUE_BATCH).build().record(2.0)
+        meter.histogramBuilder(MetricCatalog.TASKS_SCHEDULE_SKEW).build().record(0.2)
+
+        val metrics = reader.collectAllMetrics().associateBy { it.name }
+
+        metrics.getValue(MetricCatalog.TASKS_EXECUTION_DURATION).histogramData.points.single().boundaries shouldBe
+            MetricCatalog.TASK_EXECUTION_DURATION_BUCKETS
+        metrics.getValue(MetricCatalog.TASKS_ENQUEUE_DURATION).histogramData.points.single().boundaries shouldBe
+            MetricCatalog.TASK_ENQUEUE_DURATION_BUCKETS
+        metrics.getValue(MetricCatalog.TASKS_ENQUEUE_BATCH).histogramData.points.single().boundaries shouldBe
+            MetricCatalog.TASK_ENQUEUE_BATCH_BUCKETS
+        metrics.getValue(MetricCatalog.TASKS_SCHEDULE_SKEW).histogramData.points.single().boundaries shouldBe
+            MetricCatalog.TASK_SCHEDULE_SKEW_BUCKETS
+        sdk.shutdown()
+    }
+
     "the appender maps levels to OTel severity and never emits a span id" {
         val exporter = InMemoryLogRecordExporter.create()
         val sdk = OpenTelemetrySdk.builder()
@@ -505,6 +584,15 @@ class TelemetryConfigTest : StringSpec({
         record.attributes.get(AttributeKey.stringKey(TelemetryAttributes.EVENT_NAME)) shouldBe "route table initialized"
     }
 })
+
+private fun taskSdk(reader: InMemoryMetricReader): OpenTelemetrySdk = OpenTelemetrySdk.builder()
+    .setMeterProvider(
+        SdkMeterProvider.builder()
+            .registerMetricReader(reader)
+            .apply { TelemetryViews.views.forEach { (selector, view) -> registerView(selector, view) } }
+            .build(),
+    )
+    .build()
 
 private fun settings(
     environment: String,
