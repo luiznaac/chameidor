@@ -228,9 +228,10 @@ Name `<domain>.<event>` — lowercase, dot-separated, past tense (`orders.create
 ### Task pipeline
 
 The task-domain instruments, declared through `TaskTelemetry` (usecase) and read from
-`MetricCatalog`. All seven are created once from the shared meter; only `tasks.registered` is
-recorded today — the other six are created but not yet wired, and their recording lands with
-the scheduler/execution telemetry follow-ups (they have no §7 row until then).
+`MetricCatalog`. All seven are created once from the shared meter. `tasks.registered` and the
+three scheduler (`tasks.enqueue.*`) instruments are recorded today; the execution-duration,
+execution-failures and schedule-skew instruments are created but not yet wired, and their
+recording lands with the execution telemetry follow-ups (they have no §7 row until then).
 
 | OTel name | Instrument | Unit | Attribute allowlist | Cardinality limit |
 |---|---|---|---|---|
@@ -261,6 +262,19 @@ returns, carrying `task.type` and `external.system`; a thrown registration recor
 also emits exactly one INFO `tasks.registered` log carrying `task.id`, `task.type`,
 `external.system` and `cron` (periodic only; absent for a one-time task). No `tasks.executed`
 counter exists — execution rate derives from the `tasks.execution.duration` `_count`.
+
+Scheduler cycle (`TaskService.execute`/`enqueueOnce`) — `tasks.enqueue.duration` records the
+wall time of one cycle's work (`findExecutableTasks` plus launching executions), once per cycle,
+success or failure, and never the between-cycle wait; `tasks.enqueue.batch` records the due-task
+count as soon as `findExecutableTasks` returns, once per cycle, including 0 for an idle cycle (a
+cycle whose query itself fails records no batch, only the failure); `tasks.enqueue.failures`
+increments once per failed cycle with `error.type` = `db` when a `java.sql.SQLException` is in the
+cause chain (Exposed's `ExposedSQLException` included) and `other` otherwise. The loop emits one
+INFO `tasks.scheduler.started` at entry carrying `enqueue.period.seconds`. A failed cycle emits
+one ERROR `tasks.enqueue.failed` carrying the scheduler `job.id`, the `db`/`other` `error.type`
+(never the exception class name) and the exception semconv. A cycle that overruns the period
+emits one WARN `tasks.enqueue.slow` carrying the scheduler `job.id` and `enqueue.period.seconds`
+and **no duration** — `tasks.enqueue.duration` owns that amount.
 
 ### Cardinality rules (hard)
 
@@ -350,6 +364,12 @@ One row per contract clause. A clause without a row, or a row whose test is miss
 | seven `tasks.*` instruments with catalog names/units/buckets; bounded task attribute values; per-instrument allowlists and cardinality limits | `MetricCatalogTest`, `TelemetryConfigTest` | — | fast |
 | `tasks.registered` increments after `createTask` with `task.type`/`external.system`; a thrown registration records nothing | `TaskServiceTest` | — | fast |
 | `tasks.registered` INFO carries `task.id`/`task.type`/`external.system` and `cron` for periodic only | `TaskServiceTest` | — | fast |
+| `tasks.scheduler.started` INFO is emitted once at loop entry carrying `enqueue.period.seconds` | `TaskServiceTest` | — | fast |
+| `tasks.enqueue.duration` records once per cycle on success and failure, over the cycle's work and not the wait | `TaskServiceTest` | — | fast |
+| `tasks.enqueue.batch` records the due-task count once per cycle, including 0, as soon as the query returns | `TaskServiceTest` | — | fast |
+| `tasks.enqueue.failures` increments once per failed cycle, `error.type` = `db` on a SQL cause else `other` | `TaskServiceTest` | — | fast |
+| `tasks.enqueue.failed` ERROR carries the `db`/`other` `error.type` (not the exception class) and the scheduler `job.id` | `TaskServiceTest` | — | fast |
+| `tasks.enqueue.slow` WARN carries the scheduler `job.id` and `enqueue.period.seconds` and no duration | `TaskServiceTest` | — | fast |
 | task views drop a non-allowlisted attribute; an overflowing value set folds into `otel.metric.overflow` | `TelemetryConfigTest` | — | fast |
 | DB-backed evidence (both health components, `db.client.connection.*`) | — | `tests/integration/test_telemetry_db.py` | `poe test` (Docker; evidence, not the gate) |
 
