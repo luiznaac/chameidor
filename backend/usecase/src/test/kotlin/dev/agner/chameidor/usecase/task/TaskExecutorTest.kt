@@ -57,9 +57,27 @@ class TaskExecutorTest : StringSpec({
         logger.detachAppender(events)
     }
 
-    "a failed execution logs one ERROR carrying the job id and task id" {
+    "a failed execution increments the failure counter once with the bounded class" {
         val callClient = mockk<CallClient> {
-            coEvery { makeCall(any()) } throws IllegalStateException("boom")
+            coEvery { makeCall(any()) } throws CallbackException(ExecutionErrorClass.TIMEOUT, message = "timed out")
+        }
+        val (reader, telemetry) = telemetry()
+        val executor = taskExecutor(callClient, telemetry = telemetry)
+
+        runTest {
+            executor.execute(executableTask(), JOB_ID)
+        }
+
+        val point = metric(reader, MetricCatalog.TASKS_EXECUTION_FAILURES).longSumData.points.single()
+        point.value shouldBe 1L
+        point.attributes.get(AttributeKey.stringKey(TelemetryAttributes.ERROR_TYPE)) shouldBe "timeout"
+        point.attributes.get(AttributeKey.stringKey(TelemetryAttributes.TASK_TYPE)) shouldBe "one_time"
+        point.attributes.get(AttributeKey.stringKey(TelemetryAttributes.EXTERNAL_SYSTEM)) shouldBe "valoab"
+    }
+
+    "a failed execution logs exactly one ERROR carrying the execution fields" {
+        val callClient = mockk<CallClient> {
+            coEvery { makeCall(any()) } throws CallbackException(ExecutionErrorClass.CONNECTION, message = "reset")
         }
         val executor = taskExecutor(callClient)
 
@@ -70,25 +88,83 @@ class TaskExecutorTest : StringSpec({
         val event = events.list.single()
         event.level shouldBe Level.ERROR
         event.message shouldBe "tasks.execution.failed"
-        event.throwableProxy.shouldNotBeNull().className shouldBe "java.lang.IllegalStateException"
+        event.throwableProxy.shouldNotBeNull().className shouldBe CallbackException::class.java.name
         event.mdcPropertyMap[TaskTelemetryAttributes.JOB_ID] shouldBe JOB_ID
         event.mdcPropertyMap[TaskTelemetryAttributes.TASK_ID] shouldBe TASK_ID.toString()
-        event.mdcPropertyMap["error.type"] shouldBe "IllegalStateException"
+        event.mdcPropertyMap[TelemetryAttributes.TASK_TYPE] shouldBe "one_time"
+        event.mdcPropertyMap[TelemetryAttributes.EXTERNAL_SYSTEM] shouldBe "valoab"
+        event.mdcPropertyMap[TelemetryAttributes.ERROR_TYPE] shouldBe "connection"
+        event.mdcPropertyMap.containsKey(TelemetryAttributes.HTTP_RESPONSE_STATUS_CODE) shouldBe false
         event.mdcPropertyMap.containsKey("request.id") shouldBe false
     }
 
-    "a successful execution emits no record" {
+    "a 4xx callback failure logs http_4xx and its HTTP status" {
+        val callClient = mockk<CallClient> {
+            coEvery { makeCall(any()) } throws CallbackException(ExecutionErrorClass.HTTP_4XX, 404, "not found")
+        }
+        val (reader, telemetry) = telemetry()
+        val executor = taskExecutor(callClient, telemetry = telemetry)
+
+        runTest {
+            executor.execute(executableTask(), JOB_ID)
+        }
+
+        metric(reader, MetricCatalog.TASKS_EXECUTION_FAILURES).longSumData.points.single()
+            .attributes.get(AttributeKey.stringKey(TelemetryAttributes.ERROR_TYPE)) shouldBe "http_4xx"
+        val event = events.list.single()
+        event.mdcPropertyMap[TelemetryAttributes.ERROR_TYPE] shouldBe "http_4xx"
+        event.mdcPropertyMap[TelemetryAttributes.HTTP_RESPONSE_STATUS_CODE] shouldBe "404"
+    }
+
+    "a 5xx callback failure logs http_5xx and its HTTP status" {
+        val callClient = mockk<CallClient> {
+            coEvery { makeCall(any()) } throws CallbackException(ExecutionErrorClass.HTTP_5XX, 503, "unavailable")
+        }
+        val (reader, telemetry) = telemetry()
+        val executor = taskExecutor(callClient, telemetry = telemetry)
+
+        runTest {
+            executor.execute(executableTask(), JOB_ID)
+        }
+
+        metric(reader, MetricCatalog.TASKS_EXECUTION_FAILURES).longSumData.points.single()
+            .attributes.get(AttributeKey.stringKey(TelemetryAttributes.ERROR_TYPE)) shouldBe "http_5xx"
+        events.list.single().mdcPropertyMap[TelemetryAttributes.ERROR_TYPE] shouldBe "http_5xx"
+        events.list.single().mdcPropertyMap[TelemetryAttributes.HTTP_RESPONSE_STATUS_CODE] shouldBe "503"
+    }
+
+    "a non-callback failure is classified other and logs no HTTP status" {
+        val callClient = mockk<CallClient> {
+            coEvery { makeCall(any()) } throws IllegalStateException("boom")
+        }
+        val (reader, telemetry) = telemetry()
+        val executor = taskExecutor(callClient, telemetry = telemetry)
+
+        runTest {
+            executor.execute(executableTask(), JOB_ID)
+        }
+
+        metric(reader, MetricCatalog.TASKS_EXECUTION_FAILURES).longSumData.points.single()
+            .attributes.get(AttributeKey.stringKey(TelemetryAttributes.ERROR_TYPE)) shouldBe "other"
+        val event = events.list.single()
+        event.mdcPropertyMap[TelemetryAttributes.ERROR_TYPE] shouldBe "other"
+        event.mdcPropertyMap.containsKey(TelemetryAttributes.HTTP_RESPONSE_STATUS_CODE) shouldBe false
+    }
+
+    "a successful execution records no failure and no failure increment" {
         val callClient = mockk<CallClient> {
             coEvery { makeCall(any()) } returns "ok"
         }
+        val (reader, telemetry) = telemetry()
         val executionRepository = mockk<ITaskExecutionRepository>(relaxed = true)
-        val executor = taskExecutor(callClient, executionRepository)
+        val executor = taskExecutor(callClient, executionRepository, telemetry)
 
         runTest {
             executor.execute(executableTask(), JOB_ID)
         }
 
         events.list.shouldBeEmpty()
+        reader.collectAllMetrics().none { it.name == MetricCatalog.TASKS_EXECUTION_FAILURES } shouldBe true
         coVerify { executionRepository.save(TASK_ID, any(), any()) }
     }
 

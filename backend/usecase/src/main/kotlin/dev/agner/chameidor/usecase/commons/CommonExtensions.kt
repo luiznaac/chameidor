@@ -23,6 +23,18 @@ import kotlin.time.toKotlinInstant
 
 inline fun <reified T> T.logger(): Logger = LoggerFactory.getLogger(T::class.java)
 
+/** This throwable and its [Throwable.cause] chain, each visited once so a cause cycle terminates. */
+fun Throwable.causeChain(): List<Throwable> {
+    val chain = mutableListOf<Throwable>()
+    val seen = mutableSetOf<Throwable>()
+    var current: Throwable? = this
+    while (current != null && seen.add(current)) {
+        chain += current
+        current = current.cause
+    }
+    return chain
+}
+
 inline fun <T, R> Iterable<T>.mapToSet(transformer: (T) -> R) = map(transformer).toSet()
 
 suspend fun <T, R> Iterable<T>.mapAsync(transform: suspend (T) -> R) = coroutineScope {

@@ -228,10 +228,9 @@ Name `<domain>.<event>` — lowercase, dot-separated, past tense (`orders.create
 ### Task pipeline
 
 The task-domain instruments, declared through `TaskTelemetry` (usecase) and read from
-`MetricCatalog`. All seven are created once from the shared meter. `tasks.registered`, the
-three scheduler (`tasks.enqueue.*`) instruments, `tasks.execution.duration` and
-`tasks.schedule.skew` are recorded today; `tasks.execution.failures` is created but not yet
-wired, and its recording lands with the execution-failure classification follow-up.
+`MetricCatalog`. All seven are created once from the shared meter and recorded today:
+`tasks.registered`, the three scheduler (`tasks.enqueue.*`) instruments, and the executor's
+`tasks.execution.duration`, `tasks.execution.failures` and `tasks.schedule.skew` instruments.
 
 | OTel name | Instrument | Unit | Attribute allowlist | Cardinality limit |
 |---|---|---|---|---|
@@ -287,6 +286,16 @@ per execution for both outcomes and **before** the execution row is written so a
 cannot suppress or relabel it, carrying `task.type`, `external.system` and `task.outcome` and no
 `error.type`.
 
+Execution failure (`TaskExecutor.runTask`) — the transport class is decided once at the outbound
+gateway, which throws a `CallbackException` carrying a bounded `ExecutionErrorClass` and, for a
+4xx/5xx response, its HTTP status; the usecase consumes that class and never a client-library
+type. `tasks.execution.failures` increments once per failed execution carrying `task.type`,
+`external.system` and the bounded `error.type`. A failed execution emits exactly one ERROR
+`tasks.execution.failed` carrying `job.id`, `task.id`, `task.type`, `external.system`, the bounded
+`error.type` (never the exception class name) and `http.response.status_code` only for a 4xx/5xx
+failure, with the exception semconv. A success emits no failure record and increments no failure
+counter. A failure that is not a `CallbackException` classifies as `other`.
+
 ### Cardinality rules (hard)
 
 - Never a metric attribute: `request.id`, `job.id`, user/session/order ids, raw URL paths, query strings, full URLs, user-agent strings, client IPs, emails, free-text error messages, timestamps. `request.id` is a **log** attribute only.
@@ -306,7 +315,8 @@ OTLP/HTTP, **cumulative** temporality, 60 s periodic reader, explicit-bucket his
 | Piece | Module | File |
 |---|---|---|
 | Metric names/units/buckets and semconv attribute keys — including the task catalog's names, buckets, bounded values and allowlists — shared by wiring and tests | `usecase` | `commons/MetricCatalog.kt`, `commons/TelemetryAttributes.kt` (new) |
-| Task-domain instruments + the `tasks.registered` audit line | `usecase` | `task/TaskTelemetry.kt`, `task/TaskTelemetryAttributes.kt` (new); `TaskService.register` is the registration call site |
+| Task-domain instruments + the `tasks.registered` audit line and the executor's execution-duration/failures/skew call site | `usecase` | `task/TaskTelemetry.kt`, `task/TaskTelemetryAttributes.kt`; `TaskService.register` and `TaskExecutor.execute` are the call sites |
+| Callback transport-to-class mapping → bounded error class + HTTP status carried on `CallbackException` | `gateway` | `call/CallGateway.kt`; the usecase port type is `usecase/task/CallbackException.kt` |
 | Request-id carrier (`AbstractCoroutineContextElement` + key) | `usecase` | `commons/RequestContext.kt` (new) |
 | Structured log call (`event(name, vararg attrs, throwable?)`, MDC-scoped) | `usecase` | `commons/TelemetryLogging.kt` (new) |
 | Health instruments + transition logs | `usecase` | `health/HealthTelemetry.kt` (new) |
@@ -381,6 +391,9 @@ One row per contract clause. A clause without a row, or a row whose test is miss
 | `tasks.enqueue.failures` increments once per failed cycle, `error.type` = `db` on a SQL cause else `other` | `TaskServiceTest` | — | fast |
 | `tasks.execution.duration` records once per execution for both outcomes, over the callback window and before the execution row, with `task.outcome` and no `error.type` | `TaskExecutorTest` | — | fast |
 | `tasks.schedule.skew` records once per execution from the scheduled time for periodic and one-time tasks (and on the failure path), clamped at 0 | `TaskExecutorTest` | — | fast |
+| callback transport failures map to the bounded 8-class taxonomy and a 4xx/5xx response carries its status; the gateway logs nothing it rethrows | `CallGatewayContractTest` | — | fast |
+| `tasks.execution.failures` increments once per failed execution with the bounded `error.type`; a success increments nothing | `TaskExecutorTest` | — | fast |
+| `tasks.execution.failed` ERROR carries `job.id`, `task.id`, `task.type`, `external.system`, the bounded `error.type` and `http.response.status_code` only for 4xx/5xx, one record per failure | `TaskExecutorTest` | — | fast |
 | `tasks.enqueue.failed` ERROR carries the `db`/`other` `error.type` (not the exception class) and the scheduler `job.id` | `TaskServiceTest` | — | fast |
 | `tasks.enqueue.slow` WARN carries the scheduler `job.id` and `enqueue.period.seconds` and no duration | `TaskServiceTest` | — | fast |
 | task views drop a non-allowlisted attribute; an overflowing value set folds into `otel.metric.overflow` | `TelemetryConfigTest` | — | fast |
@@ -445,7 +458,7 @@ Adopt every scaffold piece — the `usecase` files, `application/telemetry/*`, `
 
 - **No StatusPages and no `DomainException` today.** Add a `StatusPages` handler for unexpected exceptions (one ERROR, exception semconv, unchanged error bodies) and drive the 4xx WARN from the **response status** in the request plugin, covering the controllers' direct `respond(401/403/404)` calls without adding a domain-error type.
 - Add `ktor-server-test-host` (`testImplementation`) for `RequestTelemetryTest`.
-- **Background loop** (`TaskService` polling on `GlobalScope`, `TaskExecutor` swallowing failures into `TaskExecutionResult.Failure`): generate a **`job.id`** per execution at the enqueue `launch`, carry it into `TaskExecutor`, log one structured ERROR there (`tasks.execution.failed`, `job.id`, `task.id`, `error.type`); the enqueue-loop failure becomes a structured WARN/ERROR with a scheduler `job.id`. No request context flows into this work.
+- **Background loop** (`TaskService` polling on `GlobalScope`, `TaskExecutor` swallowing failures into `TaskExecutionResult.Failure`): generate a **`job.id`** per execution at the enqueue `launch`, carry it into `TaskExecutor`, log one structured ERROR there (`tasks.execution.failed`, `job.id`, `task.id`, `task.type`, `external.system`, the bounded `error.type`, and `http.response.status_code` only for 4xx/5xx) after classifying the transport failure once in `CallGateway` into a `CallbackException` the usecase consumes; the enqueue-loop failure becomes a structured WARN/ERROR with a scheduler `job.id`. No request context flows into this work.
 - Health components: `mysql-connection`, `app-health`, `task-job`. No pool series. No new business counters in the port.
 
 ### portfolio-2 (Ktor + Spring DI, Java 21)

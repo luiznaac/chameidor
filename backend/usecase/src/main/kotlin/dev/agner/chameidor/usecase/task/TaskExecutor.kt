@@ -74,17 +74,27 @@ class TaskExecutor(
         return if (failure == null) {
             TaskExecutionResult.Success(exec.duration, exec.value.getOrNull())
         } else {
+            val callback = failure as? CallbackException
+            val errorClass = callback?.errorClass ?: ExecutionErrorClass.OTHER
+            taskTelemetry.recordExecutionFailure(task.type, task.createdBy, errorClass)
             log.event(
                 EXECUTION_FAILED,
                 JOB_ID to jobId,
                 TASK_ID to task.id,
-                TelemetryAttributes.ERROR_TYPE to failure::class.java.simpleName,
+                TelemetryAttributes.TASK_TYPE to task.type.value,
+                TelemetryAttributes.EXTERNAL_SYSTEM to task.createdBy,
+                TelemetryAttributes.ERROR_TYPE to errorClass.value,
+                TelemetryAttributes.HTTP_RESPONSE_STATUS_CODE to httpStatusFor(errorClass, callback),
                 level = EventLevel.ERROR,
                 throwable = failure,
             )
             TaskExecutionResult.Failure(exec.duration, failure.message ?: "Unknown error")
         }
     }
+
+    // The HTTP status is a log attribute only for an HTTP failure; the metric never carries it.
+    private fun httpStatusFor(errorClass: ExecutionErrorClass, callback: CallbackException?): Int? =
+        if (errorClass.isHttpResponse) callback?.httpStatus else null
 
     companion object {
         private const val EXECUTION_FAILED = "tasks.execution.failed"
