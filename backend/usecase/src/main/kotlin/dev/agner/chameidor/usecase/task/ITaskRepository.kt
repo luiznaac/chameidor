@@ -6,7 +6,7 @@ interface ITaskRepository {
 
     suspend fun createTask(task: TaskCreation, createdBy: String): Task
 
-    suspend fun findExecutableTasks(now: LocalDateTime): List<Task>
+    suspend fun findExecutableTasks(now: LocalDateTime): List<ExecutableTask>
 
     suspend fun updateStatus(id: Int, status: TaskStatus)
 

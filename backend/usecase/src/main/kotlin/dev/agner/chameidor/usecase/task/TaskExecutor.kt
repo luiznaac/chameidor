@@ -16,6 +16,8 @@ import org.springframework.scheduling.support.CronExpression
 import org.springframework.stereotype.Service
 import java.time.Clock
 import kotlin.time.Duration
+import kotlin.time.DurationUnit
+import kotlin.time.TimeSource
 import kotlin.time.measureTimedValue
 
 @Service
@@ -24,28 +26,45 @@ class TaskExecutor(
     private val callClient: CallClient,
     private val taskRepository: ITaskRepository,
     private val taskExecutionRepository: ITaskExecutionRepository,
+    private val taskTelemetry: TaskTelemetry,
+    private val timeSource: TimeSource = TimeSource.Monotonic,
 ) {
 
     private val log = logger()
 
-    suspend fun execute(task: Task, jobId: String) = with(task) {
+    suspend fun execute(executable: ExecutableTask, jobId: String) {
+        val task = executable.task
         val now = LocalDateTime.now(clock)
-        taskRepository.updateStatus(id, EXECUTING)
+        taskTelemetry.recordScheduleSkew(task.type, skewSeconds(executable.scheduledAt, now))
+        taskRepository.updateStatus(task.id, EXECUTING)
 
-        runTask(task, jobId).also {
-            taskExecutionRepository.save(task.id, now, it)
-        }
+        val result = runTask(task, jobId)
+        taskTelemetry.recordExecutionDuration(
+            task.type,
+            task.createdBy,
+            result.outcome,
+            result.duration.toDouble(DurationUnit.SECONDS),
+        )
+        taskExecutionRepository.save(task.id, now, result)
 
-        taskRepository.updateExecutedAt(id, now)
+        taskRepository.updateExecutedAt(task.id, now)
 
-        if (this is PeriodicTask) {
-            val nextExecutionAt = now.nextBy(cron)
-            taskRepository.updateNextExecution(id, nextExecutionAt)
+        if (task is PeriodicTask) {
+            val nextExecutionAt = now.nextBy(task.cron)
+            taskRepository.updateNextExecution(task.id, nextExecutionAt)
         }
     }
 
+    private fun skewSeconds(scheduledAt: LocalDateTime, startedAt: LocalDateTime): Double {
+        val millis = java.time.Duration.between(
+            scheduledAt.toJavaLocalDateTime(),
+            startedAt.toJavaLocalDateTime(),
+        ).toMillis()
+        return (millis / 1000.0).coerceAtLeast(0.0)
+    }
+
     private suspend fun runTask(task: Task, jobId: String): TaskExecutionResult {
-        val exec = measureTimedValue {
+        val exec = timeSource.measureTimedValue {
             runCatching {
                 callClient.makeCall(task)
             }
@@ -76,7 +95,8 @@ private fun LocalDateTime.nextBy(cron: CronExpression) = cron.next(toJavaLocalDa
 
 sealed class TaskExecutionResult(
     val duration: Duration,
+    val outcome: TaskOutcome,
 ) {
-    class Success(duration: Duration, val response: Any?) : TaskExecutionResult(duration)
-    class Failure(duration: Duration, val message: String) : TaskExecutionResult(duration)
+    class Success(duration: Duration, val response: Any?) : TaskExecutionResult(duration, TaskOutcome.SUCCESS)
+    class Failure(duration: Duration, val message: String) : TaskExecutionResult(duration, TaskOutcome.FAILURE)
 }

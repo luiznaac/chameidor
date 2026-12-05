@@ -1,6 +1,7 @@
 package dev.agner.chameidor.persistence.task
 
 import dev.agner.chameidor.usecase.commons.now
+import dev.agner.chameidor.usecase.task.ExecutableTask
 import dev.agner.chameidor.usecase.task.ITaskRepository
 import dev.agner.chameidor.usecase.task.Task
 import dev.agner.chameidor.usecase.task.TaskCreation
@@ -40,12 +41,12 @@ class TaskRepository(private val clock: Clock) : ITaskRepository {
             .toModel()
     }
 
-    override suspend fun findExecutableTasks(now: LocalDateTime): List<Task> = transaction {
+    override suspend fun findExecutableTasks(now: LocalDateTime): List<ExecutableTask> = transaction {
         TaskEntity.find {
             (TaskTable.status eq TaskStatus.WAITING.name) and
                 (TaskTable.nextExecutionAt lessEq now)
         }
-            .map { it.toModel() }
+            .map { ExecutableTask(it.toModel(), it.nextExecutionAt) }
     }
 
     override suspend fun updateStatus(id: Int, status: TaskStatus): Unit = transaction {
