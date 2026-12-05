@@ -1,5 +1,8 @@
 package dev.agner.chameidor.usecase.auth
 
+import dev.agner.chameidor.usecase.commons.EventLevel
+import dev.agner.chameidor.usecase.commons.TelemetryAttributes
+import dev.agner.chameidor.usecase.commons.event
 import dev.agner.chameidor.usecase.commons.logger
 import org.springframework.stereotype.Service
 
@@ -45,9 +48,10 @@ class AuthorizationService(
         val system = externalSystems.findByName(caller)
             ?: return AuthorizationResult.Unauthorized(AuthorizationResult.INVALID_CREDENTIAL)
 
-        logger.warn(
-            "System '{}' used the deprecated X-External-System alias; migrate to Authorization: Bearer",
-            caller,
+        logger.event(
+            AUTH_ALIAS_USED,
+            TelemetryAttributes.EXTERNAL_SYSTEM to system.name,
+            level = EventLevel.WARN,
         )
 
         return system.resolve(caller)
@@ -57,5 +61,9 @@ class AuthorizationService(
         claimed != null && claimed != name -> AuthorizationResult.Unauthorized(AuthorizationResult.INVALID_CREDENTIAL)
         !active -> AuthorizationResult.Forbidden(AuthorizationResult.INACTIVE_SYSTEM)
         else -> AuthorizationResult.Authorized(this)
+    }
+
+    private companion object {
+        const val AUTH_ALIAS_USED = "auth.alias.used"
     }
 }

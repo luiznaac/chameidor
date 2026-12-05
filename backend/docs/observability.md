@@ -296,6 +296,14 @@ type. `tasks.execution.failures` increments once per failed execution carrying `
 failure, with the exception semconv. A success emits no failure record and increments no failure
 counter. A failure that is not a `CallbackException` classifies as `other`.
 
+### Auth alias
+
+When the deprecated `X-External-System` alias authenticates on its own, `AuthorizationService.authorizeAlias`
+emits exactly one WARN `auth.alias.used` carrying `external.system` (the resolved registry name).
+The record carries no credential, token or interpolated prose message — the event name is the
+body and the system is a bounded attribute, so an operator counts alias usage by system. The
+alias and its removal plan live in [external-systems.md](external-systems.md).
+
 ### Cardinality rules (hard)
 
 - Never a metric attribute: `request.id`, `job.id`, user/session/order ids, raw URL paths, query strings, full URLs, user-agent strings, client IPs, emails, free-text error messages, timestamps. `request.id` is a **log** attribute only.
@@ -396,6 +404,7 @@ One row per contract clause. A clause without a row, or a row whose test is miss
 | `tasks.execution.failed` ERROR carries `job.id`, `task.id`, `task.type`, `external.system`, the bounded `error.type` and `http.response.status_code` only for 4xx/5xx, one record per failure | `TaskExecutorTest` | — | fast |
 | `tasks.enqueue.failed` ERROR carries the `db`/`other` `error.type` (not the exception class) and the scheduler `job.id` | `TaskServiceTest` | — | fast |
 | `tasks.enqueue.slow` WARN carries the scheduler `job.id` and `enqueue.period.seconds` and no duration | `TaskServiceTest` | — | fast |
+| `auth.alias.used` WARN carries `external.system`, no credential or interpolated prose message | `AuthorizationServiceTest` | — | fast |
 | task views drop a non-allowlisted attribute; an overflowing value set folds into `otel.metric.overflow` | `TelemetryConfigTest` | — | fast |
 | DB-backed evidence (both health components, `db.client.connection.*`) | — | `tests/integration/test_telemetry_db.py` | `poe test` (Docker; evidence, not the gate) |
 
