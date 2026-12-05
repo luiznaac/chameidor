@@ -27,6 +27,7 @@ import io.opentelemetry.sdk.testing.exporter.InMemoryMetricReader
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.datetime.LocalDateTime
 import org.slf4j.LoggerFactory
 import org.springframework.scheduling.support.CronExpression
 import java.sql.SQLException
@@ -85,9 +86,9 @@ class TaskServiceTest : StringSpec({
     "mints a fresh job id at the enqueue point and hands it to the executor" {
         val repository = mockk<ITaskRepository>()
         val executor = mockk<TaskExecutor>()
-        val tasks = mutableListOf<Task>()
+        val tasks = mutableListOf<ExecutableTask>()
         val jobIds = mutableListOf<String>()
-        coEvery { repository.findExecutableTasks(any()) } returns listOf(task())
+        coEvery { repository.findExecutableTasks(any()) } returns listOf(executableTask())
         coEvery { repository.updateStatus(any(), any()) } just Runs
         coEvery { executor.execute(capture(tasks), capture(jobIds)) } just Runs
 
@@ -102,7 +103,7 @@ class TaskServiceTest : StringSpec({
                 }
             }
 
-            tasks.shouldHaveSize(1).first().id shouldBe 7
+            tasks.shouldHaveSize(1).first().task.id shouldBe 7
             jobIds.single() shouldMatch RequestContext.GENERATED_REQUEST_ID
         } finally {
             service.destroy()
@@ -112,7 +113,7 @@ class TaskServiceTest : StringSpec({
     "a successful enqueue cycle records its duration and its batch size once" {
         val repository = mockk<ITaskRepository>()
         val executor = mockk<TaskExecutor>(relaxed = true)
-        coEvery { repository.findExecutableTasks(any()) } returns listOf(task(id = 7), task(id = 8))
+        coEvery { repository.findExecutableTasks(any()) } returns listOf(executableTask(id = 7), executableTask(id = 8))
         coEvery { repository.updateStatus(any(), any()) } just Runs
         val (reader, telemetry) = telemetry()
 
@@ -148,7 +149,7 @@ class TaskServiceTest : StringSpec({
 
     "a cycle failing after the query still records the batch it read" {
         val repository = mockk<ITaskRepository>()
-        coEvery { repository.findExecutableTasks(any()) } returns listOf(task(id = 7), task(id = 8))
+        coEvery { repository.findExecutableTasks(any()) } returns listOf(executableTask(id = 7), executableTask(id = 8))
         coEvery { repository.updateStatus(any(), any()) } throws IllegalStateException("db down")
         val (reader, telemetry) = telemetry()
 
@@ -380,6 +381,11 @@ private fun task(id: Int = 7) = Task.OneTimeTask(
     endpoint = "/callback",
     data = null,
     createdBy = "sys",
+)
+
+private fun executableTask(id: Int = 7) = ExecutableTask(
+    task = task(id),
+    scheduledAt = LocalDateTime.parse("2026-01-01T00:00:00"),
 )
 
 private fun periodicTask() = Task.PeriodicTask(

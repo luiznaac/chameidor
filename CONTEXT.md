@@ -44,6 +44,14 @@ _Avoid_: webhook, notification
 One attempt to deliver a task's callback, recorded with its outcome (success or failure) and duration.
 _Avoid_: run, invocation
 
+**Executable task**:
+A due task paired with the time it was scheduled to run, handed by the scheduler to the executor; it carries the scheduled time without adding a field to the task.
+_Avoid_: due task, task wrapper
+
+**Schedule skew**:
+An execution's start minus its scheduled due time — cron drift for a periodic task, registration-to-start wait for a one-time task; a negative value (a backward clock jump) reads as zero.
+_Avoid_: delay, lag, lateness
+
 **Job**:
 The identity minted when a task is enqueued for execution; it correlates that execution's logs.
 _Avoid_: execution (a job is the enqueue identity, an execution is the outcome)
