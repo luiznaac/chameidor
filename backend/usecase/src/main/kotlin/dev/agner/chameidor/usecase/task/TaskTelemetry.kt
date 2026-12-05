@@ -17,10 +17,9 @@ import org.slf4j.LoggerFactory
 /**
  * The task-domain instruments, created once from the shared [Meter]. Registration feeds
  * [recordRegistration]; the scheduler cycle feeds the `enqueue.*` instruments; the executor
- * feeds the execution-duration and schedule-skew instruments, while execution-failures awaits
- * the failure-classification follow-up. `docs/observability.md` §5 (Task pipeline) and
- * [MetricCatalog] own the names, units, buckets and bounded attribute values; the SDK views
- * enforce the allowlist.
+ * feeds the execution-duration, execution-failures and schedule-skew instruments.
+ * `docs/observability.md` §5 (Task pipeline) and [MetricCatalog] own the names, units, buckets
+ * and bounded attribute values; the SDK views enforce the allowlist.
  */
 class TaskTelemetry(
     meter: Meter,

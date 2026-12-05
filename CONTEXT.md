@@ -44,6 +44,10 @@ _Avoid_: webhook, notification
 One attempt to deliver a task's callback, recorded with its outcome (success or failure) and duration.
 _Avoid_: run, invocation
 
+**Execution failure**:
+A callback that did not succeed, classified at the outbound gateway into one bounded class — `connect_refused`, `connection`, `dns`, `timeout`, `tls`, `http_4xx`, `http_5xx`, `other` — with the HTTP status recorded only for a 4xx/5xx response.
+_Avoid_: error, exception (the class is the bounded failure kind, never the exception type)
+
 **Executable task**:
 A due task paired with the time it was scheduled to run, handed by the scheduler to the executor; it carries the scheduled time without adding a field to the task.
 _Avoid_: due task, task wrapper

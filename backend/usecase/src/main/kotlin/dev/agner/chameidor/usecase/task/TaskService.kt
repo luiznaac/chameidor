@@ -3,6 +3,7 @@ package dev.agner.chameidor.usecase.task
 import dev.agner.chameidor.usecase.commons.EventLevel
 import dev.agner.chameidor.usecase.commons.RequestContext
 import dev.agner.chameidor.usecase.commons.TelemetryAttributes
+import dev.agner.chameidor.usecase.commons.causeChain
 import dev.agner.chameidor.usecase.commons.event
 import dev.agner.chameidor.usecase.commons.logger
 import dev.agner.chameidor.usecase.commons.now
@@ -122,18 +123,7 @@ class TaskService(
     }
 
     private fun enqueueErrorClass(error: Throwable): EnqueueErrorClass =
-        if (hasSqlExceptionInCauseChain(error)) EnqueueErrorClass.DB else EnqueueErrorClass.OTHER
-
-    private fun hasSqlExceptionInCauseChain(error: Throwable): Boolean {
-        val seen = mutableSetOf<Throwable>()
-        var current: Throwable? = error
-        var found = false
-        while (!found && current != null && seen.add(current)) {
-            found = current is SQLException
-            current = current.cause
-        }
-        return found
-    }
+        if (error.causeChain().any { it is SQLException }) EnqueueErrorClass.DB else EnqueueErrorClass.OTHER
 
     companion object {
         private const val SCHEDULER_STARTED = "tasks.scheduler.started"
