@@ -1,18 +1,18 @@
 [versions]
 
 kotlinx-coroutines-version="1.11.0"
-springframework = "7.1.0"
+springframework = "7.1.1"
 kotest = "6.2.7"
-jackson = "2.23.0"
-ktor = "3.6.2"
-exposed = "1.6.1"
-flyway = "13.13.0"
-opentelemetry = "1.68.0"
+jackson = "2.23.1"
+ktor = "3.6.3"
+exposed = "1.6.2"
+flyway = "13.15.0"
+opentelemetry = "1.69.1"
 opentelemetry-instrumentation = "2.34.0-alpha"
 logstash-logback-encoder = "8.1"
 
 [libraries]
-kotlin-reflect = { module = "org.jetbrains.kotlin:kotlin-reflect", version = "2.4.21" }
+kotlin-reflect = { module = "org.jetbrains.kotlin:kotlin-reflect", version = "2.5.0" }
 kotlinx-coroutines-jdk8 = { module="org.jetbrains.kotlinx:kotlinx-coroutines-jdk8", version.ref="kotlinx-coroutines-version" }
 kotlinx-coroutines-core = { module="org.jetbrains.kotlinx:kotlinx-coroutines-core-jvm", version.ref="kotlinx-coroutines-version" }
 kotlinx-datetime = { module="org.jetbrains.kotlinx:kotlinx-datetime", version="0.8.0" }
@@ -38,7 +38,7 @@ exposed-json = { module="org.jetbrains.exposed:exposed-json", version.ref = "exp
 exposed-migration-core = { module="org.jetbrains.exposed:exposed-migration-core", version.ref = "exposed" }
 exposed-migration-jdbc = { module="org.jetbrains.exposed:exposed-migration-jdbc", version.ref = "exposed" }
 
-logback-classic = "ch.qos.logback:logback-classic:1.6.8"
+logback-classic = "ch.qos.logback:logback-classic:1.6.10"
 
 opentelemetry-api = { module="io.opentelemetry:opentelemetry-api", version.ref = "opentelemetry" }
 opentelemetry-sdk = { module="io.opentelemetry:opentelemetry-sdk", version.ref = "opentelemetry" }
@@ -68,7 +68,7 @@ kotest-runner-junit5 = { module="io.kotest:kotest-runner-junit5", version.ref="k
 kotest-property-jvm = { module="io.kotest:kotest-property-jvm", version.ref="kotest" }
 
 kotlinx-coroutines-test = { module="org.jetbrains.kotlinx:kotlinx-coroutines-test", version.ref="kotlinx-coroutines-version" }
-mockk = "io.mockk:mockk:1.14.12"
+mockk = "io.mockk:mockk:1.14.13"
 spring-test = { module="org.springframework:spring-test", version.ref="springframework" }
 spring-boot-starter-test = { module="org.springframework.boot:spring-boot-starter-test", version = "3.5.6" }
 testcontainers = { module="org.testcontainers:testcontainers", version = "2.0.5" }
