@@ -74,23 +74,17 @@ export const api = {
   },
 
   // --- tasks (write) ---
-  createOneTimeTask(
-    body: OneTimeTaskCreation,
-    externalSystem: string,
-  ): Promise<TaskRegistrationResponse> {
+  createOneTimeTask(body: OneTimeTaskCreation, token: string): Promise<TaskRegistrationResponse> {
     return request("/tasks/one-time", {
       method: "POST",
-      headers: { "X-External-System": externalSystem },
+      headers: { Authorization: `Bearer ${token}` },
       body: JSON.stringify(body),
     });
   },
-  createPeriodicTask(
-    body: PeriodicTaskCreation,
-    externalSystem: string,
-  ): Promise<TaskRegistrationResponse> {
+  createPeriodicTask(body: PeriodicTaskCreation, token: string): Promise<TaskRegistrationResponse> {
     return request("/tasks/periodic", {
       method: "POST",
-      headers: { "X-External-System": externalSystem },
+      headers: { Authorization: `Bearer ${token}` },
       body: JSON.stringify(body),
     });
   },

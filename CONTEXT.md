@@ -29,7 +29,7 @@ The registry entry a consumer's credential resolves to; its `name` becomes the t
 _Avoid_: app, integration
 
 **Caller**:
-The identity a request authenticates as — the external system its bearer token (or the deprecated alias) resolves to.
+The identity a request authenticates as — the external system its bearer token resolves to.
 _Avoid_: consumer (that is the app, not the credential)
 
 **Creator**:

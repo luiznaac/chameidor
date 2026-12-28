@@ -55,16 +55,16 @@ export function useHealth() {
 }
 
 type CreateArgs =
-  | { kind: "one_time"; body: OneTimeTaskCreation; externalSystem: string }
-  | { kind: "periodic"; body: PeriodicTaskCreation; externalSystem: string };
+  | { kind: "one_time"; body: OneTimeTaskCreation; token: string }
+  | { kind: "periodic"; body: PeriodicTaskCreation; token: string };
 
 export function useCreateTask() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (args: CreateArgs) =>
       args.kind === "periodic"
-        ? api.createPeriodicTask(args.body, args.externalSystem)
-        : api.createOneTimeTask(args.body, args.externalSystem),
+        ? api.createPeriodicTask(args.body, args.token)
+        : api.createOneTimeTask(args.body, args.token),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["tasks"] }),
   });
 }
