@@ -12,31 +12,15 @@ Authorization: Bearer <token>
 - chameidor stores only the token's SHA-256 hex digest in the `external_systems` table and looks it up on every request, so **rotation and deactivation are plain `UPDATE`s — no redeploy**.
 - The system name resolved from the token becomes the task's `created_by`.
 - Scope is all-or-nothing today. The single `AuthorizationService.authorize(caller, target, credential)` seam in `usecase/auth/` is where a future centralized authz provider plugs in without changing the wire.
-- The legacy `X-External-System` header is a **deprecated alias**: without a token it authenticates by name alone — the use is logged at WARNING as the structured `auth.alias.used` event carrying the system name — until every caller has migrated to Bearer. Alongside a token it must match the token's system. New consumers never use the alias; see [Removing the alias](#removing-the-alias).
+- The optional `X-External-System` header is a caller claim: alongside the bearer token it must match the system the token resolves to. It never authenticates on its own.
 
 Errors are minimal and JSON:
 
 | Status | Body error | When |
 |---|---|---|
-| `401` | `missing bearer credential` | No credential and no alias — including a malformed/non-Bearer `Authorization` header |
-| `401` | `invalid bearer credential` | Unknown token, a standalone alias naming an unregistered system, or an alias conflicting with the token |
-| `403` | `inactive external system` | Token or alias belongs to a system with `active = FALSE` |
-
-## Removing the alias
-
-`X-External-System` is a migration artifact, not part of the contract. It goes away once every caller sends Bearer:
-
-1. portfolio-2's `ChameidorGateway` sends `Authorization: Bearer` (the [#16][16] effort).
-2. valoab sends Bearer — validated end to end by the canary [#19][19].
-3. A chameidor PR then deletes the alias path: `AuthorizationService` stops resolving the header by name, the header reverts to a claim that may only accompany a matching token (standalone it is a `401 missing bearer credential`), and the tests and docs here drop the alias.
-
-The SPA's dormant task-creation client (`frontend/src/api/client.ts`) still sends the header; the form that will use it is ComingSoon, and it must use Bearer — never the alias — when built.
-
-Tracked in [#23][23].
-
-[16]: https://github.com/luiznaac/chameidor/issues/16
-[19]: https://github.com/luiznaac/chameidor/issues/19
-[23]: https://github.com/luiznaac/chameidor/issues/23
+| `401` | `missing bearer credential` | No credential — including a malformed/non-Bearer `Authorization` header, or a standalone `X-External-System` header |
+| `401` | `invalid bearer credential` | Unknown token, or a caller claim conflicting with the token |
+| `403` | `inactive external system` | Token belongs to a system with `active = FALSE` |
 
 ## The registry
 
@@ -86,7 +70,7 @@ X-Chameidor-Task-Id: 42
 ```
 
 - Each consumer keeps only the token's SHA-256 in its own registry — the same shape as this one — and validates `Authorization` on every callback. A refused credential means the task is recorded as a failure; it does not silently succeed.
-- `X-External-System` is the system that registered the task (its `created_by`), **not** the caller's identity: under the deprecated-alias rule, consumers must not authenticate by it.
+- `X-External-System` is the system that registered the task (its `created_by`), **not** the caller's identity: consumers never authenticate by it.
 - The earlier "no auth validation for now" note for the callback is superseded by the ecosystem's consolidated interop decision (§5.3) — see [contracts/README.md](../../contracts/README.md#callback-chameidor-to-consumer) for the wire.
 
 Provision it out of band, like any app token (`chameidor` is the name a consumer registers):

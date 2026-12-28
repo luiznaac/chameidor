@@ -140,31 +140,12 @@ class TaskRegistrationAuthorizationTest : StringSpec({
         }
     }
 
-    "accepts the deprecated X-External-System alias alone and registers under its name" {
+    "rejects a standalone X-External-System header with a 401 missing credential" {
         register()
 
-        val response = registerOneTime(caller = systemName)
-        response.status shouldBe HttpStatusCode.Created
-
-        val task = getBean<HttpClient>()
-            .get(resolveAppBaseUrl() + "/tasks/${response.createdTaskId()}")
-            .body<TaskResponse>()
-        task.createdBy shouldBe systemName
-    }
-
-    "rejects an alias for an unregistered system" {
-        registerOneTime(caller = "unknown-system").apply {
-            status shouldBe HttpStatusCode.Unauthorized
-            body<ErrorResponse>() shouldBe ErrorResponse(AuthorizationResult.INVALID_CREDENTIAL)
-        }
-    }
-
-    "forbids an inactive system reached through the alias" {
-        register(active = false)
-
         registerOneTime(caller = systemName).apply {
-            status shouldBe HttpStatusCode.Forbidden
-            body<ErrorResponse>() shouldBe ErrorResponse(AuthorizationResult.INACTIVE_SYSTEM)
+            status shouldBe HttpStatusCode.Unauthorized
+            body<ErrorResponse>() shouldBe ErrorResponse(AuthorizationResult.MISSING_CREDENTIAL)
         }
     }
 })
